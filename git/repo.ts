@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { KEHIKOT_DIR, KEHIKOT_FOLDER, kehikotDir, within } from 'kehikot-module-protocol'
+import { KEHIKOT_DIR, KEHIKOT_FOLDER, TREE_MODULES, kehikotDir, within } from 'kehikot-module-protocol'
 
 import { hooked, mayInit, refusal, saying, type Stance } from './enclosing.ts'
 import { branchName, commitish, message as checkMessage, repoPath, type Which } from './names.ts'
@@ -617,7 +617,11 @@ export function parseStatus(out: string): Dirty[] {
  * that is not a plain folder name is never passed to git.
  */
 export async function stageAll(cwd: string, git: GitRunner, derived: readonly string[] = []): Promise<GitResult> {
-  const left = derived.filter((one) => KEHIKOT_FOLDER.test(one)).map((one) => `:(exclude,literal)${one}`)
+  /* A derived folder is left out where it is at every depth: flat (`<m>`, before the project moved to the tree of
+     spaces) and as any space's `modules/<m>`, Root's included (`**` matches no folder too). */
+  const left = derived
+    .filter((one) => KEHIKOT_FOLDER.test(one))
+    .flatMap((one) => [`:(exclude,literal)${one}`, `:(exclude,glob)**/${TREE_MODULES}/${one}/**`])
   return git(['add', '-A', '--', '.', ...left], { cwd })
 }
 

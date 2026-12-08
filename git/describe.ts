@@ -1,3 +1,5 @@
+import { moduleOf } from './module-of.ts'
+
 /**
  * Turning "these bytes changed" into "notes: 2 added on chapters/3_method.tex".
  *
@@ -516,12 +518,6 @@ function parse(text: string | null): unknown {
   } catch {
     return undefined
   }
-}
-
-/** The first path segment: the module folder the file belongs to. */
-function moduleOf(path: string): string {
-  const first = path.split('/')[0]
-  return first && first !== path ? first : ''
 }
 
 function basename(path: string): string {
