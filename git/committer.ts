@@ -7,7 +7,7 @@ import { commitInto, saying, surrounding, type Stance } from './enclosing.ts'
 import { commitMessage, type FileChange } from './describe.ts'
 import { knownDerived, lookForDerived } from './folders.ts'
 import { ID } from '../manifest.ts'
-import { atHead, commit, ensure, locate, read, staged, stageAll, type At, type Ensured, type Where } from './repo.ts'
+import { atHead, commit, dirty, ensure, locate, read, staged, stageAll, type At, type Ensured, type Where } from './repo.ts'
 import type { GitRunner } from './run.ts'
 import { spawnGit } from './run.ts'
 import { changed } from '../live.ts'
@@ -38,6 +38,23 @@ import { changed } from '../live.ts'
  * postpone a commit for — without it, a program writing every two seconds could
  * defer the commit indefinitely, and the one afternoon somebody needs to recover
  * is the afternoon nothing was committed.
+ *
+ * Both were once seconds (3 s and 30 s), and that made this watcher a multiplier:
+ * every module's save became a `git add`, a commit and a handful of objects in
+ * `.git` a few seconds later, and on a work machine an antivirus scans each of
+ * those files. Half a minute of quiet and five minutes at most still put a commit
+ * within reach of any moment worth going back to, at a fraction of the writes.
+ *
+ * ## What does not count as a change
+ *
+ * Only a change that could end up in a commit wakes the debounce: not git's own
+ * machinery, not a temporary file written on the way to an atomic rename, not an
+ * editor's swap file, and not a path the folder's `.gitignore` leaves out (asked
+ * of git, in batches, at the next tick). And when the debounce is due, `git
+ * status` is asked first: nothing to commit means no `git add`, no commit and no
+ * write at all. `git gc --auto` runs after a commit at most once a day, so the
+ * loose objects of a day's commits are packed rather than left as thousands of
+ * small files.
  *
  * ## One committer, and only one
  *
@@ -82,10 +99,39 @@ import { changed } from '../live.ts'
  */
 
 /** How long after the last write to commit. */
-export const QUIET_MS = 3000
+export const QUIET_MS = 30_000
 
 /** The longest a run of writes may postpone a commit. */
-export const MOST_MS = 30_000
+export const MOST_MS = 5 * 60_000
+
+/** The least time between two `git gc --auto` runs for one folder. */
+export const GC_EVERY_MS = 24 * 60 * 60_000
+
+/** The most paths one tick asks `git check-ignore` about; past it the burst simply counts as a change. */
+const SIFT_MOST = 200
+
+/**
+ * A path under `.kehikot` whose change is never one worth a commit, decided from its name alone.
+ *
+ * - git's own machinery (`.git`): without this the module commits, git writes to `.git/`, the
+ *   watcher fires, and it commits again.
+ * - a temporary file: an atomic save writes `x.json.tmp` (or `x.json.tmp-123`, `x.json.123.tmp`)
+ *   and renames it over `x.json`; the rename is the change, and it is heard on its own.
+ * - an editor's swap, backup or lock file: vim's `.x.swp`, `x~` and its `4913` probe, emacs's
+ *   `.#x` and `#x#`, and Finder's `.DS_Store`.
+ *
+ * A `.gitignore` inside a module's folder is not read here; git answers for it (`check-ignore`)
+ * before the debounce is woken, and honours it again during `add`. See `stageAll`.
+ */
+export function noise(name: string): boolean {
+  const path = name.replace(/\\/g, '/')
+  if (path === '.git' || path.startsWith('.git/') || path.includes('/.git/') || path.endsWith('/.git')) return true
+  const base = path.slice(path.lastIndexOf('/') + 1)
+  if (/\.tmp([.-][^/]*)?$/i.test(base)) return true
+  if (/\.sw[a-p]$/i.test(base) || base.endsWith('~') || base === '4913') return true
+  if (base.startsWith('.#') || (base.startsWith('#') && base.endsWith('#'))) return true
+  return base === '.DS_Store'
+}
 
 /**
  * The debounce, as a pure object with an injected clock.
@@ -278,6 +324,10 @@ class Committer {
   private timer: ReturnType<typeof setInterval> | null = null
   private running = false
   private stopped = false
+  /** Paths changed since the last tick, not yet asked of git whether they are ignored. */
+  private readonly heard = new Set<string>()
+  /** When `git gc --auto` last ran here; 0 for never in this process. */
+  private tidied = 0
 
   standing: Standing
   /** The host's id for this project (`.kehikot/project.json`) when it had one at start, else null. */
@@ -355,9 +405,10 @@ class Committer {
        * new module's folder — which is the exact case this has to catch.
        */
       this.watcher = watch(this.where.kehikot, { recursive: true, persistent: false }, (_event, name) => {
-        if (typeof name === 'string' && this.ignorable(name)) return
-        this.clock.poke(Date.now())
-        this.standing = { ...this.standing, pending: true }
+        /* No name: something changed and nobody can say what, which counts. */
+        if (typeof name !== 'string') return this.hear()
+        if (noise(name)) return
+        this.heard.add(name.replace(/\\/g, '/'))
       })
     } catch (error) {
       this.standing = {
@@ -377,22 +428,32 @@ class Committer {
     return made
   }
 
+  /** A change that counts: wake the debounce and say a commit is pending. */
+  private hear(): void {
+    this.clock.poke(Date.now())
+    this.standing = { ...this.standing, pending: true }
+  }
+
   /**
-   * Changes inside the repository's own machinery, which are not changes to the
-   * data.
-   *
-   * Without this the module commits, git writes to `.git/`, the watcher fires,
-   * and it commits again — a loop that produces an empty commit every three
-   * seconds forever. It stops on its own at the "nothing staged" check, but it
-   * would keep the CPU busy and keep the pane saying a commit is pending, which
-   * is a lie about the state of somebody's data.
-   *
-   * A `.gitignore` inside a module's folder is not ignored here; it is left to
-   * git, which honours it during `add`. See `stageAll`.
+   * Ask git which of the paths heard since the last tick the folder's `.gitignore` leaves out, and
+   * wake the debounce only for one it keeps. One `check-ignore` per tick, never per event. Exit 1
+   * is "none ignored"; any other failure counts every path, which is what happened before.
    */
-  private ignorable(name: string): boolean {
-    const path = name.replace(/\\/g, '/')
-    return path === '.git' || path.startsWith('.git/') || path.includes('/.git/') || path.endsWith('/.git')
+  private async sift(): Promise<void> {
+    if (!this.heard.size) return
+    const names = [...this.heard]
+    this.heard.clear()
+    if (names.length > SIFT_MOST) return this.hear()
+    const said = await this.git(['check-ignore', '-z', '--', ...names], { cwd: this.where.kehikot })
+    const ignored = new Set(said.code === 0 ? said.out.split('\0').filter(Boolean) : [])
+    if (names.some((name) => !ignored.has(name))) this.hear()
+  }
+
+  /** `git gc --auto` after a commit, at most once a `GC_EVERY_MS`. Its own writes are in `.git`, which is noise. */
+  private async tidy(now: number): Promise<void> {
+    if (this.tidied && now - this.tidied < GC_EVERY_MS) return
+    this.tidied = now
+    await this.git(['gc', '--auto', '--quiet'], { cwd: this.where.kehikot })
   }
 
   private async maybe(): Promise<void> {
@@ -403,9 +464,10 @@ class Committer {
       return
     }
     if (!this.standing.committing) return
-    if (!this.clock.due(Date.now())) return
     this.running = true
     try {
+      await this.sift()
+      if (!this.clock.due(Date.now())) return
       const done = await this.commitNow(null)
       this.standing = {
         ...this.standing,
@@ -415,6 +477,7 @@ class Committer {
       }
       /* A page following this project is told, rather than left to ask (`live.ts`). */
       if (!done.nothing) changed(this.where.project)
+      if (done.ok) await this.tidy(Date.now())
     } finally {
       this.running = false
     }
@@ -433,6 +496,10 @@ class Committer {
     const cwd = this.where.kehikot
     /* The folders their owners declare derived are left out: asked of the host, cached, never thrown. */
     await lookForDerived(ID)
+    /* Nothing to commit is answered by a read, before `add` rewrites the index. */
+    if (!(await dirty(cwd, this.git, knownDerived()))) {
+      return { ok: false, subject: '', sha: null, why: 'Nothing has changed since the last commit.', nothing: true }
+    }
     const stage = await stageAll(cwd, this.git, knownDerived())
     if (!stage.ok) {
       return { ok: false, subject: '', sha: null, why: (stage.err || stage.out).trim() || 'git could not stage the folder.', nothing: false }

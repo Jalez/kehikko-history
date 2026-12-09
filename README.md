@@ -130,7 +130,7 @@ repository the project is already in.
 
 **There is no automatic commit in that direction, ever.** No debounce, no timer,
 no watcher, and no MCP tool that reaches it — `record` refuses and says where the
-press is. The `.kehikot` repository this module makes gets a commit three seconds
+press is. The `.kehikot` repository this module makes gets a commit half a minute
 after a write because nobody else reads it and the value there is recovery;
 somebody's own repository gets a commit when they press, because the value there
 is a log they read and forty machine-written commits a day is not one. Refusing
@@ -216,8 +216,8 @@ reason to design to: **the value here is recovery, not a curated log.** Nobody i
 going to browse these commits for pleasure. Somebody is going to want the state
 of their notes from just before the thing that went wrong.
 
-- A burst of edits becomes **one** commit, three seconds after the last write.
-- A run of writes cannot postpone a commit past thirty seconds, so the afternoon
+- A burst of edits becomes **one** commit, half a minute after the last write.
+- A run of writes cannot postpone a commit past five minutes, so the afternoon
   somebody wants back is never the afternoon nothing was committed.
 - The message is derived by **diffing the JSON**, not by noticing that bytes
   moved:

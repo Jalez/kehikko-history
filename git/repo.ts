@@ -617,12 +617,26 @@ export function parseStatus(out: string): Dirty[] {
  * that is not a plain folder name is never passed to git.
  */
 export async function stageAll(cwd: string, git: GitRunner, derived: readonly string[] = []): Promise<GitResult> {
-  /* A derived folder is left out where it is at every depth: flat (`<m>`, before the project moved to the tree of
-     spaces) and as any space's `modules/<m>`, Root's included (`**` matches no folder too). */
-  const left = derived
+  return git(['add', '-A', '--', '.', ...leftOut(derived)], { cwd })
+}
+
+/* A derived folder is left out where it is at every depth: flat (`<m>`, before the project moved to the tree of
+   spaces) and as any space's `modules/<m>`, Root's included (`**` matches no folder too). */
+function leftOut(derived: readonly string[]): string[] {
+  return derived
     .filter((one) => KEHIKOT_FOLDER.test(one))
     .flatMap((one) => [`:(exclude,literal)${one}`, `:(exclude,glob)**/${TREE_MODULES}/${one}/**`])
-  return git(['add', '-A', '--', '.', ...left], { cwd })
+}
+
+/**
+ * Whether anything `stageAll` would stage differs from HEAD, asked with a read that writes nothing
+ * (`git status` under `GIT_OPTIONAL_LOCKS=0`, `run.ts`). The committer asks this first, so a quiet
+ * folder costs no `git add` — which rewrites `.git/index` — and no commit. A failed read says
+ * "maybe", and the staging that follows decides as before.
+ */
+export async function dirty(cwd: string, git: GitRunner, derived: readonly string[] = []): Promise<boolean> {
+  const said = await git(['status', '--porcelain', '--', '.', ...leftOut(derived)], { cwd })
+  return !said.ok || said.out.trim() !== ''
 }
 
 /** Every file staged for the next commit, with git's own status letter. */

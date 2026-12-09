@@ -153,7 +153,7 @@ export function Commits({
     return (
       <p className="text-[0.7rem] leading-4 text-muted-foreground">
         No commits here yet.{' '}
-        {data ? 'The first one lands a few seconds after anything in the data folder changes.' : ''}
+        {data ? 'The first one lands about half a minute after anything in the data folder changes.' : ''}
       </p>
     )
   }

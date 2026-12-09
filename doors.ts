@@ -271,7 +271,7 @@ function tools() {
         'Commit the .kehikot folder now — where other modules keep this '
         + 'project’s material — under a message you choose. Use this when you have just finished a piece of work in '
         + 'that data, because you know what you did and the automatic message only knows what the JSON looks like '
-        + 'now. Commits happen by themselves a few seconds after any change, so nothing is lost if you do not call '
+        + 'now. Commits happen by themselves about half a minute after any change, so nothing is lost if you do not call '
         + 'this; what you get by calling it is a line in the log saying what the work WAS. It commits ONLY to a '
         + 'repository inside that folder, and it will never start one: if the project’s own repository is the one '
         + 'keeping that folder, this refuses and says so, because a commit into somebody’s own history is a press '

@@ -236,7 +236,7 @@ export async function surrounding(where: Where, git: GitRunner): Promise<Stance>
  *
  * So there is **no automatic commit in this direction, ever.** No debounce, no
  * timer, no watcher, and no MCP tool that reaches it. The `.kehikot` repository
- * this module makes gets a commit three seconds after a write because nobody
+ * this module makes gets a commit half a minute after a write because nobody
  * else is looking at it and the value there is recovery; somebody's own
  * repository gets a commit when they press for one, because the value there is
  * a log they read, and forty machine-written commits a day is not one.

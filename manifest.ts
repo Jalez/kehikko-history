@@ -86,7 +86,7 @@ export const PREFERRED_PORT = 7960
  * - **`events:emit` — NOT declared, and this is the deliberate omission.** It
  *   was the obvious thing to add: this module commits by itself, which is
  *   exactly the class of event a person cannot see happening. It is not declared
- *   because of how OFTEN it happens. A commit lands a few seconds after every
+ *   because of how OFTEN it happens. A commit lands half a minute after every
  *   burst of edits, all day, in the ordinary course of somebody writing notes —
  *   announcing each one would fill a shared panel with the single least
  *   surprising thing in the workspace, and a panel where the common line means
@@ -154,7 +154,7 @@ export const MANIFEST: Manifest = manifestSchema.parse({
     + 'is one when the project ignores that folder or has no repository at all AND somebody pressed to start it, and '
     + 'deliberately not one when the project’s own repository already tracks it — two repositories over the same '
     + 'files is a state git only half tolerates. `history` with which: "kehikot" says which you are in. Where there '
-    + 'is one, commits are automatic a few seconds after a change, and `record` makes one now under a message you '
+    + 'is one, commits are automatic about half a minute after a change, and `record` makes one now under a message you '
     + 'chose. `record` never starts a repository and never commits into the project’s own; that is a press a person '
     + 'makes. `show_commit` reads one commit in full, `restore_file` brings one file back. There is deliberately no '
     + 'tool here that switches branches or moves HEAD: doing that under a running agent loses somebody an afternoon.',

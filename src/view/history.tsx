@@ -125,7 +125,7 @@ export function History({
             </Button>
             <p className="min-w-0 text-[0.6rem] leading-4 text-muted-foreground [overflow-wrap:anywhere]">
               That makes a git repository inside {kehikot ?? 'that folder'} and nothing outside it, and this module
-              then commits to it a few seconds after anything in it changes. It does not touch your project’s own
+              then commits to it about half a minute after anything in it changes. It does not touch your project’s own
               repository, and it does not edit your .gitignore.
             </p>
           </>

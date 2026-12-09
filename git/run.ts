@@ -38,7 +38,12 @@ import { spawn } from 'node:child_process'
  *   loss no history can undo.
  * - **`rebase`, `filter-branch`, `commit --amend`, `gc --prune`.** All of them
  *   rewrite or discard commits that already exist. Recovery is what this module
- *   is for; a tool that edits the past is the opposite of it.
+ *   is for; a tool that edits the past is the opposite of it. `gc` itself is
+ *   allowed in one spelling only, `gc --auto`: git's own housekeeping, which
+ *   packs loose objects when there are enough of them and leaves every commit a
+ *   branch or the reflog still reaches. The committer runs it at most once a day
+ *   (`git/committer.ts`), because a data folder committed all day otherwise
+ *   grows one small file per object per commit.
  * - **`remote`, `clone`, `submodule`.** `remote` adds, removes and re-points
  *   remotes, which is configuration a person writes once in a terminal and
  *   should not find changed by a pane; the other two make repositories, which
@@ -156,6 +161,7 @@ export const ALLOWED = new Set([
   'check-ignore',
   'config',
   'cat-file',
+  'gc',
 ])
 
 /**
@@ -273,6 +279,10 @@ export function vetted(args: string[]): Vetted {
         + 'will not rewrite or discard what is already committed, and it will not delete files git has never seen. '
         + 'It fetches, pulls and pushes, and only ever forward.',
     }
+  }
+  /* `gc` only as git's own housekeeping: see the essay above. */
+  if (subcommand === 'gc' && !args.includes('--auto')) {
+    return { ok: false, why: 'This module runs `git gc` only as `git gc --auto`, the housekeeping git decides is due.' }
   }
   for (const arg of args) {
     const flag = arg.startsWith('--') ? (arg.split('=')[0] ?? arg) : arg
