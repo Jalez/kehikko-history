@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
+import { moduleOf } from './module-of.ts'
 import { message as checkMessage } from './names.ts'
 import type { GitRunner } from './run.ts'
 import type { Where } from './repo.ts'
@@ -473,8 +474,8 @@ function derived(touched: string[], spec: string): string {
   const folders = new Set<string>()
   for (const path of touched) {
     const rest = path.startsWith(`${under}/`) ? path.slice(under.length + 1) : path
-    const first = rest.split('/')[0]
-    if (first) folders.add(first)
+    const module = moduleOf(rest)
+    if (module) folders.add(module)
   }
   const named = [...folders].sort().slice(0, 6).join(', ')
   const count = `${touched.length} file${touched.length === 1 ? '' : 's'}`
