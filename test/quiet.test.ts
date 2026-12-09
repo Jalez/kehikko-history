@@ -27,6 +27,9 @@ function scratch(): { project: string; data: string } {
   writeFileSync(join(data, 'notes', 'notes.json'), '{"notes":[]}')
   writeFileSync(join(data, '.gitignore'), 'cache/\n')
   spawnSync('git', ['init', '-q'], { cwd: data })
+  /* An identity of the repository's own: a CI machine has none, and a commit without one is refused. */
+  spawnSync('git', ['config', 'user.name', 't'], { cwd: data })
+  spawnSync('git', ['config', 'user.email', 't@t'], { cwd: data })
   return { project, data }
 }
 
