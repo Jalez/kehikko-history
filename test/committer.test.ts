@@ -16,7 +16,7 @@ import { claim, debounce, MOST_MS, QUIET_MS } from '../git/committer.ts'
  */
 
 describe('a burst becomes one commit', () => {
-  test('five writes in two seconds are one commit, three seconds after the last', () => {
+  test('five writes in two seconds are one commit, a quiet period after the last', () => {
     const clock = debounce(3000, 30_000)
     let commits = 0
     let now = 1000
@@ -78,9 +78,9 @@ describe('a burst becomes one commit', () => {
     expect(clock.at()).toBe(30_000)
   })
 
-  test('the shipped numbers are the ones the essay argues for', () => {
-    expect(QUIET_MS).toBe(3000)
-    expect(MOST_MS).toBe(30_000)
+  test('the shipped numbers are the ones the essay argues for: half a minute of quiet, five minutes at most', () => {
+    expect(QUIET_MS).toBe(30_000)
+    expect(MOST_MS).toBe(300_000)
   })
 })
 

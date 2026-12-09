@@ -1,5 +1,5 @@
-/* The shared test preload (protocol 2.104.0): the running app's environment never reaches a test. */
 import 'kehikot-module-protocol/testing/setup'
+/* ↑ The shared test preload (protocol 2.104.0), first: the running app's environment never reaches a test. */
 
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
