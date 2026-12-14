@@ -912,40 +912,61 @@ describe('under 320 pixels the pane says the same things in fewer letters', () =
 })
 
 /**
- * An `EventSource` with no socket: it opens, hands over the server's opening news (on a microtask,
- * not a timer), and lets a test send more. The page's stream (`ask.changes`) is the only one here.
+ * The page's stream (`ask.changes`) with no socket. The protocol reads a stream with `fetch` since
+ * 2.152.0 (`StreamSource`, so it carries the page's ticket), so whatever `fetch` a test installs, a
+ * request for an `/events` door is answered here: a held `text/event-stream` that hands over the
+ * server's opening news, lets a test send more, and is gone when the page lets go of it.
  */
-class FakeEventSource {
-  static all: FakeEventSource[] = []
-  readyState = 0
-  onopen: (() => void) | null = null
-  onmessage: ((message: { data: string }) => void) | null = null
-  onerror: (() => void) | null = null
-  constructor(readonly url: string) {
-    FakeEventSource.all.push(this)
-    void Promise.resolve().then(() => {
-      if (this.readyState === 2) return
-      this.readyState = 1
-      this.onopen?.()
-      this.send()
+class FakeStream {
+  static all: FakeStream[] = []
+  private controller: ReadableStreamDefaultController<Uint8Array> | null = null
+  constructor(readonly url: string, signal?: AbortSignal | null) {
+    FakeStream.all.push(this)
+    signal?.addEventListener('abort', () => this.close())
+  }
+  response(): Response {
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        this.controller = controller
+        this.send()
+      },
     })
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
   }
   send(data: unknown = { changed: true }) {
-    if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(data) })
+    this.controller?.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`))
   }
-  addEventListener() {}
   close() {
-    this.readyState = 2
-    FakeEventSource.all.splice(FakeEventSource.all.indexOf(this), 1)
+    const at = FakeStream.all.indexOf(this)
+    if (at >= 0) FakeStream.all.splice(at, 1)
+    try {
+      this.controller?.close()
+    } catch {
+      /* Already closed. */
+    }
+    this.controller = null
   }
 }
-const realEventSource = (globalThis as { EventSource?: unknown }).EventSource
+const realFetchProperty = Object.getOwnPropertyDescriptor(globalThis, 'fetch')
+let installedFetch: typeof fetch = globalThis.fetch
+const streaming = ((input: RequestInfo | URL, init?: RequestInit) => {
+  const url = input instanceof Request ? input.url : String(input)
+  if (url.includes('/events')) return Promise.resolve(new FakeStream(url, init?.signal).response())
+  return installedFetch(input, init)
+}) as typeof fetch
 beforeEach(() => {
-  ;(globalThis as { EventSource?: unknown }).EventSource = FakeEventSource
+  installedFetch = globalThis.fetch
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    get: () => streaming,
+    set: (given: typeof fetch) => {
+      installedFetch = given
+    },
+  })
 })
 afterEach(() => {
-  ;(globalThis as { EventSource?: unknown }).EventSource = realEventSource
-  FakeEventSource.all = []
+  if (realFetchProperty) Object.defineProperty(globalThis, 'fetch', realFetchProperty)
+  for (const stream of [...FakeStream.all]) stream.close()
 })
 
 describe('the not-ready moments, each as the one shared cover', () => {
@@ -1153,7 +1174,7 @@ describe('the page is told, never asks on a clock', () => {
         await new Promise((resolve) => setTimeout(resolve, 100))
       })
       expect(delays).toEqual([])
-      const stream = FakeEventSource.all.find((one) => one.url.includes('/api/histories/events'))
+      const stream = FakeStream.all.find((one) => one.url.includes('/api/histories/events'))
       expect(stream?.url).toContain('project=%2Fp')
       const opened = reads.filter((url) => url.includes('project=%2Fp')).length
       expect(opened).toBe(1)
@@ -1169,7 +1190,7 @@ describe('the page is told, never asks on a clock', () => {
       })
       expect(reads.filter((url) => url.includes('project=%2Fp')).length).toBe(opened + 1)
       cleanup()
-      expect(FakeEventSource.all.filter((one) => one.url.includes('/api/histories/events'))).toHaveLength(0)
+      expect(FakeStream.all.filter((one) => one.url.includes('/api/histories/events'))).toHaveLength(0)
     } finally {
       globalThis.setInterval = realInterval
     }
