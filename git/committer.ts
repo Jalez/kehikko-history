@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 
 import { readProjectFile } from 'kehikot-module-protocol'
@@ -318,12 +318,36 @@ export interface Standing {
  */
 export const TICK_MS = 500
 
+/**
+ * How often the committer asks git itself whether the folder has changes, beside the watcher: a safety net for
+ * what `fs.watch` lost — events FSEvents dropped or coalesced away, a `.kehikot` deleted and made again (the
+ * watcher then sits on a dead folder), a watcher that failed. Each look is one `git status --porcelain`, which
+ * writes nothing; a dirty folder is heard as a change, and a watcher that failed or sits on another folder is
+ * attached again. The watcher is how changes are learned; this only catches what it missed.
+ */
+export const SAFETY_EVERY_MS = 5 * 60_000
+
+/** How the folder is watched: `fs.watch`, or a stand-in a test hands over (`watchWith`). */
+type WatchFolder = (folder: string, heard: (name: string | null) => void) => FSWatcher
+const fsWatch: WatchFolder = (folder, heard) =>
+  watch(folder, { recursive: true, persistent: false }, (_event, name) => heard(typeof name === 'string' ? name : null))
+let watchFolder: WatchFolder = fsWatch
+
+/** For tests: watch with this instead of `fs.watch` (null puts `fs.watch` back). Takes effect for committers started after. */
+export function watchWith(stand: WatchFolder | null): void {
+  watchFolder = stand ?? fsWatch
+}
+
 class Committer {
   private readonly where: Where
   private readonly git: GitRunner
   private readonly clock: Debounce
   private held: Claim | null = null
   private watcher: FSWatcher | null = null
+  /** The folder the watcher was attached to (its inode), and whether it reported an error since. */
+  private watched: { ino: number; failed: boolean } | null = null
+  /** The safety net's clock (`SAFETY_EVERY_MS`). */
+  private safety: ReturnType<typeof setInterval> | null = null
   private timer: ReturnType<typeof setInterval> | null = null
   private running = false
   private stopped = false
@@ -398,34 +422,64 @@ class Committer {
     this.standing = { ...this.standing, committing: this.held.ok, why: this.held.why }
     if (!this.held.ok) return made
 
-    try {
-      /*
-       * `recursive: true`, which macOS and Windows support and Linux has
-       * supported since Node 20. A per-directory watcher tree would be the
-       * portable alternative and is not worth it here: the folders inside
-       * `.kehikot` are created by other modules at times this one does not
-       * control, so a tree of watchers would need its own re-scan to notice a
-       * new module's folder — which is the exact case this has to catch.
-       */
-      this.watcher = watch(this.where.kehikot, { recursive: true, persistent: false }, (_event, name) => {
-        /* No name: something changed and nobody can say what, which counts. */
-        if (typeof name !== 'string') return this.hear()
-        if (noise(name)) return
-        this.heard.add(name.replace(/\\/g, '/'))
-        this.arm()
-      })
-    } catch (error) {
-      this.standing = {
-        ...this.standing,
-        trouble: `The data folder could not be watched (${(error as Error).message}), so commits will not happen on their own here. Use Commit now.`,
-      }
-    }
+    this.attach()
+    // kehikot-polling: allow safety net for changes fs.watch missed (git status, every 5 min)
+    this.safety = setInterval(() => void this.look(), SAFETY_EVERY_MS)
+    this.safety.unref?.()
 
     /* One pass at startup, so a folder that changed while nothing was running is
        committed rather than waiting for the next edit. */
     this.clock.poke(Date.now() - MOST_MS)
     this.arm()
     return made
+  }
+
+  /**
+   * Watch the folder, closing any watcher before. `recursive: true`, which macOS and Windows support and Linux has
+   * supported since Node 20. A per-directory watcher tree would be the portable alternative and is not worth it
+   * here: the folders inside `.kehikot` are created by other modules at times this one does not control, so a tree
+   * of watchers would need its own re-scan to notice a new module's folder — which is the exact case this has to catch.
+   */
+  private attach(): void {
+    this.watcher?.close()
+    this.watcher = null
+    this.watched = null
+    try {
+      const ino = statSync(this.where.kehikot).ino
+      const watcher = watchFolder(this.where.kehikot, (name) => {
+        /* No name: something changed and nobody can say what, which counts. */
+        if (name === null) return this.hear()
+        if (noise(name)) return
+        this.heard.add(name.replace(/\\/g, '/'))
+        this.arm()
+      })
+      const watched = { ino, failed: false }
+      watcher.on?.('error', () => void (watched.failed = true))
+      this.watcher = watcher
+      this.watched = watched
+      if (this.standing.trouble?.startsWith('The data folder could not be watched')) this.standing = { ...this.standing, trouble: null }
+    } catch (error) {
+      this.standing = {
+        ...this.standing,
+        trouble: `The data folder could not be watched (${(error as Error).message}), so commits will not happen on their own here. Use Commit now.`,
+      }
+    }
+  }
+
+  /**
+   * The safety net (`SAFETY_EVERY_MS`): attach the watcher again if it failed or sits on a folder that is no longer
+   * the one at this path, then ask git whether the folder has changes, and hear them if it has.
+   */
+  async look(): Promise<void> {
+    if (this.stopped || !this.standing.committing || this.stale) return
+    let ino: number | null = null
+    try {
+      ino = statSync(this.where.kehikot).ino
+    } catch {
+      return
+    }
+    if (!this.watched || this.watched.failed || this.watched.ino !== ino) this.attach()
+    if (await dirty(this.where.kehikot, this.git, knownDerived())) this.hear()
   }
 
   /** Whether the loop is awake, for tests. */
@@ -557,6 +611,8 @@ class Committer {
     this.stopped = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+    if (this.safety) clearInterval(this.safety)
+    this.safety = null
     this.watcher?.close()
     this.held?.release()
   }
@@ -625,6 +681,11 @@ function find(project: string): { key: string; id: string | null; one: Committer
 /** Whether a project's committer has its loop awake, for tests: null when none runs. */
 export function ticking(projectPath: string): boolean | null {
   return find(projectPath).one?.ticking ?? null
+}
+
+/** Run a project's safety net now, for tests (`SAFETY_EVERY_MS`). */
+export async function lookNow(projectPath: string): Promise<void> {
+  await find(projectPath).one?.look()
 }
 
 /** How many committers are running, for tests. */
