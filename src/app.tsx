@@ -9,7 +9,7 @@ import { ID } from '../manifest.ts'
 import { Button } from '@/components/ui/button.tsx'
 import * as ask from '@/store/ask.ts'
 import type { Both, Said, Standing, Which } from '@/store/ask.ts'
-import { fallbackShows, HeaderFallback, headerDrawn, rememberHeaderDrawn } from '@/view/header-fallback.tsx'
+import { HeaderFallback } from 'kehikot-module-protocol/client/header-fallback'
 import { FOOT, footerItems, troubleFooter } from '@/view/footer.ts'
 import { headerOf, type Tab } from '@/view/header.ts'
 import { pullControl, pushControl } from '@/view/upstream.ts'
@@ -169,8 +169,6 @@ export function App() {
   const [wouldLose, setWouldLose] = useState<string[]>([])
   const [shown, setShown] = useState<{ sha: string; text: string } | null>(null)
   const [standing, setStanding] = useState<Standing | null>(null)
-  /* Counts the presses a host sent: a host that sends one draws the header, and this page need not. */
-  const [pressed, setPressed] = useState(headerDrawn)
   const press = useRef<(press: { item: string; value?: string | boolean }) => string | void>(() => 'Nothing is open here.')
 
   const onGoto = useCallback<NonNullable<HostEvents['onGoto']>>((message, answer) => {
@@ -190,17 +188,13 @@ export function App() {
     ID,
     {
       onGoto,
-      onPress: (pressing) => {
-        rememberHeaderDrawn()
-        setPressed(true)
-        return press.current(pressing)
-      },
+      onPress: (pressing) => press.current(pressing),
     },
     /* The tab and the repository are this module's own kept state (`useKept`, below), so the
        protocol's kept view keeps only the scroll: one mechanism for each thing kept (2.70.0). */
     { kept: KEPT, keepView: { header: false } },
   )
-  const { where, projectPath, project, resize, header, drawsHeader, footer, drawsFooter } = host
+  const { where, projectPath, project, resize, header, footer, drawsFooter } = host
   /* Which history and which tab, kept per container and read on every render. See the essay at the top. */
   const [which, keepWhich] = useKept<Which>(host, 'repo', 'kehikot', isWhich)
   const [tab, setTab] = useKept<Tab>(host, 'tab', 'commits', isTab)
@@ -470,12 +464,10 @@ export function App() {
     }
     return `Nothing here is called ${item}.`
   }
-  /* Drawn by the page itself where nobody frames it or the host says it draws no header; with an older host (no word), until a press has arrived. */
-  const fallback = fallbackShows(where, drawsHeader, pressed)
 
   return (
     <div data-kehikot-page ref={shell} className="relative flex min-w-0 flex-col gap-2 p-2 text-foreground">
-      {fallback ? <HeaderFallback items={items} onPress={(p) => void press.current(p)} className="absolute top-0 right-0" /> : null}
+      <HeaderFallback host={host} items={items} onPress={(p) => void press.current(p)} className="absolute top-0 right-0" />
       {framed ? null : (
         <header>
           <h1 className="text-sm font-semibold">Source Control</h1>
