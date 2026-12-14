@@ -1,6 +1,6 @@
 {
   "name": "kehikko-history",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "private": true,
   "type": "module",
   "description": "Version control for the two histories a project actually has: its own repository, and the .kehikot folder the modules keep their data in. One repo for the whole folder, one process committing, commits written automatically about half a minute after a burst of edits with a message that says what changed.",
@@ -23,7 +23,7 @@
     "@radix-ui/react-tooltip": "^1.2.16",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "kehikot-module-protocol": "git+https://github.com/Jalez/kehikko-protocol.git#v2.176.1",
+    "kehikot-module-protocol": "git+https://github.com/Jalez/kehikko-protocol.git#v2.177.0",
     "lucide-react": "^1.33.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
