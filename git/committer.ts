@@ -312,8 +312,11 @@ export interface Standing {
   stance: Stance
 }
 
-/** How often the loop wakes to ask the debounce whether anything is due. */
-const TICK_MS = 500
+/**
+ * How often the loop wakes, while something is pending, to ask the debounce whether it is due. The loop is armed
+ * by the watcher (`arm`) and stops itself once nothing is heard or waiting, so an idle folder costs no wakes.
+ */
+export const TICK_MS = 500
 
 class Committer {
   private readonly where: Where
@@ -409,6 +412,7 @@ class Committer {
         if (typeof name !== 'string') return this.hear()
         if (noise(name)) return
         this.heard.add(name.replace(/\\/g, '/'))
+        this.arm()
       })
     } catch (error) {
       this.standing = {
@@ -417,21 +421,43 @@ class Committer {
       }
     }
 
+    /* One pass at startup, so a folder that changed while nothing was running is
+       committed rather than waiting for the next edit. */
+    this.clock.poke(Date.now() - MOST_MS)
+    this.arm()
+    return made
+  }
+
+  /** Whether the loop is awake, for tests. */
+  get ticking(): boolean {
+    return this.timer !== null
+  }
+
+  /**
+   * Wake the loop, if it sleeps. Only something heard arms it (and the one pass at start); `maybe` lets it sleep
+   * again once nothing is heard or waiting, so between bursts there is no timer at all.
+   */
+  private arm(): void {
+    if (this.timer || this.stopped) return
+    // kehikot-polling: allow the debounce's own clock, only while a path heard by fs.watch is pending
     this.timer = setInterval(() => void this.maybe(), TICK_MS)
     /* Unref'd: a timer is not a reason for this process to stay alive. Vite's
        server is. */
     this.timer.unref?.()
+  }
 
-    /* One pass at startup, so a folder that changed while nothing was running is
-       committed rather than waiting for the next edit. */
-    this.clock.poke(Date.now() - MOST_MS)
-    return made
+  /** Let the loop sleep: nothing heard is unsifted, and the debounce waits for nothing. */
+  private rest(): void {
+    if (!this.timer || this.heard.size || this.clock.waiting()) return
+    clearInterval(this.timer)
+    this.timer = null
   }
 
   /** A change that counts: wake the debounce and say a commit is pending. */
   private hear(): void {
     this.clock.poke(Date.now())
     this.standing = { ...this.standing, pending: true }
+    this.arm()
   }
 
   /**
@@ -463,7 +489,7 @@ class Committer {
       sweep()
       return
     }
-    if (!this.standing.committing) return
+    if (!this.standing.committing) return this.rest()
     this.running = true
     try {
       await this.sift()
@@ -480,6 +506,7 @@ class Committer {
       if (done.ok) await this.tidy(Date.now())
     } finally {
       this.running = false
+      this.rest()
     }
   }
 
@@ -529,6 +556,7 @@ class Committer {
   stop(): void {
     this.stopped = true
     if (this.timer) clearInterval(this.timer)
+    this.timer = null
     this.watcher?.close()
     this.held?.release()
   }
@@ -592,6 +620,11 @@ function find(project: string): { key: string; id: string | null; one: Committer
   const byPath = running.get(`path:${project}`)
   if (byPath) return { key: `path:${project}`, id: null, one: byPath }
   return { key: byId ? `path:${project}` : keyFor(project, id), id: byId ? null : id, one: undefined }
+}
+
+/** Whether a project's committer has its loop awake, for tests: null when none runs. */
+export function ticking(projectPath: string): boolean | null {
+  return find(projectPath).one?.ticking ?? null
 }
 
 /** How many committers are running, for tests. */
