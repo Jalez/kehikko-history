@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 
 import { readProjectFile } from 'kehikot-module-protocol'
@@ -321,9 +321,12 @@ export const TICK_MS = 500
 /**
  * How often the committer asks git itself whether the folder has changes, beside the watcher: a safety net for
  * what `fs.watch` lost — events FSEvents dropped or coalesced away, a `.kehikot` deleted and made again (the
- * watcher then sits on a dead folder), a watcher that failed. Each look is one `git status --porcelain`, which
- * writes nothing; a dirty folder is heard as a change, and a watcher that failed or sits on another folder is
- * attached again. The watcher is how changes are learned; this only catches what it missed.
+ * watcher then sits on a dead folder), a watcher that failed. Each look attaches the watcher afresh, then asks
+ * one `git status --porcelain`, which writes nothing; a dirty folder is heard as a change. Attaching every time,
+ * rather than when the folder looks different, is deliberate: a folder made again can get the same inode back
+ * (Linux does), and whether a platform says anything when a watched root is deleted differs (FSEvents and inotify
+ * do not agree), so no sign is trusted. Anything written while the watcher is swapped is in the `git status` that
+ * follows. The watcher is how changes are learned; this only catches what it missed.
  */
 export const SAFETY_EVERY_MS = 5 * 60_000
 
@@ -344,8 +347,6 @@ class Committer {
   private readonly clock: Debounce
   private held: Claim | null = null
   private watcher: FSWatcher | null = null
-  /** The folder the watcher was attached to (its inode), and whether it reported an error since. */
-  private watched: { ino: number; failed: boolean } | null = null
   /** The safety net's clock (`SAFETY_EVERY_MS`). */
   private safety: ReturnType<typeof setInterval> | null = null
   private timer: ReturnType<typeof setInterval> | null = null
@@ -443,9 +444,7 @@ class Committer {
   private attach(): void {
     this.watcher?.close()
     this.watcher = null
-    this.watched = null
     try {
-      const ino = statSync(this.where.kehikot).ino
       const watcher = watchFolder(this.where.kehikot, (name) => {
         /* No name: something changed and nobody can say what, which counts. */
         if (name === null) return this.hear()
@@ -453,10 +452,9 @@ class Committer {
         this.heard.add(name.replace(/\\/g, '/'))
         this.arm()
       })
-      const watched = { ino, failed: false }
-      watcher.on?.('error', () => void (watched.failed = true))
+      /* An error is only said: the next look attaches a new watcher whatever happened to this one. */
+      watcher.on?.('error', () => {})
       this.watcher = watcher
-      this.watched = watched
       if (this.standing.trouble?.startsWith('The data folder could not be watched')) this.standing = { ...this.standing, trouble: null }
     } catch (error) {
       this.standing = {
@@ -467,18 +465,12 @@ class Committer {
   }
 
   /**
-   * The safety net (`SAFETY_EVERY_MS`): attach the watcher again if it failed or sits on a folder that is no longer
-   * the one at this path, then ask git whether the folder has changes, and hear them if it has.
+   * The safety net (`SAFETY_EVERY_MS`): attach the watcher afresh, then ask git whether the folder has changes, and
+   * hear them if it has.
    */
   async look(): Promise<void> {
     if (this.stopped || !this.standing.committing || this.stale) return
-    let ino: number | null = null
-    try {
-      ino = statSync(this.where.kehikot).ino
-    } catch {
-      return
-    }
-    if (!this.watched || this.watched.failed || this.watched.ino !== ino) this.attach()
+    this.attach()
     if (await dirty(this.where.kehikot, this.git, knownDerived())) this.hear()
   }
 
