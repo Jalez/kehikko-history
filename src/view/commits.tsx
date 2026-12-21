@@ -10,6 +10,18 @@ import { frozenReason } from '@/view/frozen.ts'
 import { absolute, age, initials } from '@/view/terse.ts'
 import type { Reading } from '@/store/ask.ts'
 
+type Commit = Reading['commits'][number]
+
+interface CommitsProps {
+  reading: Reading
+  busy: boolean
+  onMove: (target: { branch?: string; commit?: string; create?: boolean }) => void
+  onRestore: (commit: string, path: string, overwrite: boolean) => void
+  onShow: (commit: string) => void
+  /** The text of a commit somebody opened, keyed by object name. */
+  shown: { sha: string; text: string } | null
+}
+
 /**
  * The Commits tab: what is committed, newest first.
  *
@@ -131,19 +143,10 @@ export function Commits({
   onRestore,
   onShow,
   shown,
-}: {
-  reading: Reading
-  busy: boolean
-  onMove: (target: { branch?: string; commit?: string; create?: boolean }) => void
-  onRestore: (commit: string, path: string, overwrite: boolean) => void
-  onShow: (commit: string) => void
-  /** The text of a commit somebody opened, keyed by object name. */
-  shown: { sha: string; text: string } | null
-}) {
+}: CommitsProps) {
   const [restoring, setRestoring] = useState<string | null>(null)
   const [file, setFile] = useState('')
   const data = reading.which === 'kehikot'
-  const frozen = reading.dirty.length > 0
   /* Once per render, not once per row: forty rows reading the clock forty
      times is forty chances for the top of the list and the bottom to
      disagree about what "now" is across a minute boundary. */
@@ -166,169 +169,233 @@ export function Commits({
               sentence — can drop to a line of its own; nothing else on it ever
               wraps as an item, because the meta's basis is zero. See the essay. */}
           <div data-line="one" className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5">
-            {/* Zero basis: never the reason the presses wrap, and grows into the
-                room left beside them. The badge is INSIDE this box, in the text
-                flow, rather than a flex item of its own — see the essay for the
-                measurement that decided it. The text wraps, because an author's
-                name is not bounded by anything.
-
-                `min-w-min`, NOT `min-w-0`, and the difference is the badge
-                drawn under the presses. With a zero minimum the box can be
-                squeezed narrower than the one thing in it that cannot wrap —
-                the 58-pixel object name — and inline content that does not
-                fit its box is not clipped, it is drawn on past the edge, under
-                whatever comes next: measured at 140 pixels, the meta was 44
-                wide, the badge ran to 66 and the presses began at 56.
-                `document.scrollWidth` was 140 throughout, because two boxes on
-                top of each other take no more room than one. With the minimum
-                at min-content the box is never narrower than the badge, the
-                flex-wrap row sees the badge and the presses will not share a
-                line, and the presses drop to the next one instead. Every word
-                in the box still breaks anywhere, so min-content IS the badge
-                and nothing else on the line changes at 160 and up. */}
-            <span
-              data-meta
-              className="min-w-min flex-1 basis-0 text-[0.6rem] leading-4 text-muted-foreground [overflow-wrap:anywhere]"
-            >
-              <Badge variant="tag" className="mr-0.5">
-                {one.short}
-              </Badge>
-              {/* A real space after the badge, not only a margin: to a screen
-                  reader a margin is nothing, and `bbbbbbb2026-08-31` is one
-                  word. */}
-              {' '}
-              <time dateTime={one.at} title={one.at}>
-                <span data-terse aria-hidden="true" className="@xs/pane:hidden">
-                  {age(one.at, now)}
-                </span>
-                <span data-wide className="@max-xs/pane:sr-only">
-                  {absolute(one.at)}
-                </span>
-              </time>
-              {' · '}
-              <span title={one.who}>
-                <span data-terse aria-hidden="true" className="@sm/pane:hidden">
-                  {initials(one.who)}
-                </span>
-                <span data-wide className="@max-sm/pane:sr-only">
-                  {one.who}
-                </span>
-              </span>
-            </span>
-            {/* `min-w-0` and no `shrink-0` on the group, and both are
-                load-bearing — see the essay on the armed state. The two icon
-                presses inside it ARE `shrink-0`: they are 24 pixels by
-                construction, and without it the armed sentence's width was
-                shared out and squeezed them to 14. */}
-            <div data-presses className="ml-auto flex min-w-0 items-center gap-0.5">
-              <Explained reason={`Open ${one.short} — the full commit, as git shows it`}>
-                <Button
-                  type="button"
-                  size="paneIcon"
-                  variant="ghost"
-                  aria-label="Open"
-                  className="shrink-0"
-                  disabled={busy}
-                  onClick={() => onShow(one.sha)}
-                >
-                  <ScrollText className="size-3.5" />
-                </Button>
-              </Explained>
-
-              {frozen ? (
-                /* Grey, and the reason is the branch select's reason, because it
-                   is the same refusal from the same command. */
-                <Explaining
-                  id={`gohere-${one.sha}`}
-                  reason={frozenReason(reading.dirty.length)}
-                  className="shrink-0"
-                >
-                  <Button type="button" size="paneIcon" variant="ghost" aria-label="Go here" disabled>
-                    <GitCommitHorizontal className="size-3.5" />
-                  </Button>
-                </Explaining>
-              ) : (
-                <Arm
-                  label="Go here"
-                  icon={<GitCommitHorizontal className="size-3.5" />}
-                  /* The act, not the consequence: the consequence is the armed
-                     warning, one press later, where it has to be read. As a
-                     four-line tooltip at 160 pixels the longer sentence had
-                     no room above the first row and Radix put it under —
-                     over the subject, which is the thing it must not cover. */
-                  reason={`Go here — check out ${one.short}`}
-                  armed={`Check out ${one.short}`}
-                  warning="This leaves you looking at one commit rather than at a branch — a detached HEAD. Nothing is lost; the pane will say how to get back."
-                  disabled={busy}
-                  onFire={() => onMove({ commit: one.sha })}
-                />
-              )}
-
-              <Explained reason={`Restore a file — bring one file back as it was at ${one.short}`}>
-                <Button
-                  type="button"
-                  size="paneIcon"
-                  variant="ghost"
-                  aria-label="Restore a file"
-                  aria-expanded={restoring === one.sha}
-                  className="shrink-0"
-                  disabled={busy}
-                  onClick={() => setRestoring(restoring === one.sha ? null : one.sha)}
-                >
-                  <FileDown className="size-3.5" />
-                </Button>
-              </Explained>
-            </div>
+            <CommitMeta one={one} now={now} />
+            <CommitActions
+              one={one}
+              busy={busy}
+              dirtyCount={reading.dirty.length}
+              onShow={onShow}
+              onMove={onMove}
+              expanded={restoring === one.sha}
+              onToggle={() => setRestoring(restoring === one.sha ? null : one.sha)}
+            />
           </div>
-          {/* Line two: the subject, and the one string on this screen most
-              likely to be long. It wraps. It has always wrapped. See the badge
-              essay.
-
-              Under 320 pixels it wraps to TWO lines and stops. A row whose
-              subject runs to five lines at 220 is not a row any more, and
-              somebody asked whether the subject belonged there at all when the
-              pane is that small. It does — it is the only part of a row that
-              says what the commit DID, and a column of object names and
-              initials is a column nobody can read — so it is clamped rather
-              than dropped, with the whole of it in `title` for a hover and in
-              the DOM for a reader, and the Open press one icon away for the
-              commit in full. `line-clamp` is `overflow: hidden` on a box that
-              is already sized to the pane, so it cannot widen anything; it
-              only takes height. A row at 220 is now at most 24 + 32 pixels
-              plus the gap between, against 24 + 80 for a 100-character
-              subject before. */}
-          <p
-            title={one.subject}
-            className="min-w-0 text-[0.7rem] leading-4 [overflow-wrap:anywhere] @max-xs/pane:line-clamp-2"
-          >
-            {one.subject}
-          </p>
+          <Subject one={one} />
           {shown?.sha === one.sha ? (
             <pre className="min-w-0 overflow-x-auto rounded border bg-muted/40 p-1.5 text-[0.6rem] leading-4">{shown.text}</pre>
           ) : null}
           {restoring === one.sha ? (
-            <div className="flex min-w-0 flex-col gap-1 rounded border p-1.5">
-              <Input
-                value={file}
-                onChange={(event) => setFile(event.target.value)}
-                placeholder="path in this repository, e.g. notes/notes.json"
-                aria-label="File to restore"
-              />
-              <Arm
-                label="Restore it"
-                armed={`Overwrite ${file.trim() || 'that file'}`}
-                warning={
-                  `${file.trim() || 'That file'} becomes what it was at ${one.short}. It lands as an uncommitted `
-                  + 'change, so nothing is decided yet — but if it has uncommitted changes right now, those are '
-                  + 'destroyed and git has no copy of them.'
-                }
-                disabled={busy || !file.trim()}
-                onFire={() => onRestore(one.sha, file.trim(), true)}
-              />
-            </div>
+            <RestoreFile one={one} file={file} setFile={setFile} busy={busy} onRestore={onRestore} />
           ) : null}
         </li>
       ))}
     </ol>
+  )
+}
+
+function CommitMeta({ one, now }: { one: Commit; now: number }) {
+  /* Zero basis: never the reason the presses wrap, and grows into the
+      room left beside them. The badge is INSIDE this box, in the text
+      flow, rather than a flex item of its own — see the essay for the
+      measurement that decided it. The text wraps, because an author's
+      name is not bounded by anything.
+
+      `min-w-min`, NOT `min-w-0`, and the difference is the badge
+      drawn under the presses. With a zero minimum the box can be
+      squeezed narrower than the one thing in it that cannot wrap —
+      the 58-pixel object name — and inline content that does not
+      fit its box is not clipped, it is drawn on past the edge, under
+      whatever comes next: measured at 140 pixels, the meta was 44
+      wide, the badge ran to 66 and the presses began at 56.
+      `document.scrollWidth` was 140 throughout, because two boxes on
+      top of each other take no more room than one. With the minimum
+      at min-content the box is never narrower than the badge, the
+      flex-wrap row sees the badge and the presses will not share a
+      line, and the presses drop to the next one instead. Every word
+      in the box still breaks anywhere, so min-content IS the badge
+      and nothing else on the line changes at 160 and up. */
+  return (
+    <span
+      data-meta
+      className="min-w-min flex-1 basis-0 text-[0.6rem] leading-4 text-muted-foreground [overflow-wrap:anywhere]"
+    >
+      <Badge variant="tag" className="mr-0.5">
+        {one.short}
+      </Badge>
+      {/* A real space after the badge, not only a margin: to a screen
+          reader a margin is nothing, and `bbbbbbb2026-08-31` is one
+          word. */}
+      {' '}
+      <time dateTime={one.at} title={one.at}>
+        <span data-terse aria-hidden="true" className="@xs/pane:hidden">
+          {age(one.at, now)}
+        </span>
+        <span data-wide className="@max-xs/pane:sr-only">
+          {absolute(one.at)}
+        </span>
+      </time>
+      {' · '}
+      <span title={one.who}>
+        <span data-terse aria-hidden="true" className="@sm/pane:hidden">
+          {initials(one.who)}
+        </span>
+        <span data-wide className="@max-sm/pane:sr-only">
+          {one.who}
+        </span>
+      </span>
+    </span>
+  )
+}
+
+function CommitActions({
+  one,
+  busy,
+  dirtyCount,
+  onShow,
+  onMove,
+  expanded,
+  onToggle,
+}: Pick<CommitsProps, 'busy' | 'onShow' | 'onMove'> & {
+  one: Commit
+  dirtyCount: number
+  expanded: boolean
+  onToggle: () => void
+}) {
+  /* `min-w-0` and no `shrink-0` on the group, and both are
+      load-bearing — see the essay on the armed state. The two icon
+      presses inside it ARE `shrink-0`: they are 24 pixels by
+      construction, and without it the armed sentence's width was
+      shared out and squeezed them to 14. */
+  return (
+    <div data-presses className="ml-auto flex min-w-0 items-center gap-0.5">
+      <Explained reason={`Open ${one.short} — the full commit, as git shows it`}>
+        <Button
+          type="button"
+          size="paneIcon"
+          variant="ghost"
+          aria-label="Open"
+          className="shrink-0"
+          disabled={busy}
+          onClick={() => onShow(one.sha)}
+        >
+          <ScrollText className="size-3.5" />
+        </Button>
+      </Explained>
+
+      <Checkout one={one} dirtyCount={dirtyCount} busy={busy} onMove={onMove} />
+
+      <Explained reason={`Restore a file — bring one file back as it was at ${one.short}`}>
+        <Button
+          type="button"
+          size="paneIcon"
+          variant="ghost"
+          aria-label="Restore a file"
+          aria-expanded={expanded}
+          className="shrink-0"
+          disabled={busy}
+          onClick={onToggle}
+        >
+          <FileDown className="size-3.5" />
+        </Button>
+      </Explained>
+    </div>
+  )
+}
+
+function Checkout({
+  one,
+  busy,
+  dirtyCount,
+  onMove,
+}: Pick<CommitsProps, 'busy' | 'onMove'> & { one: Commit; dirtyCount: number }) {
+  return dirtyCount > 0 ? (
+    /* Grey, and the reason is the branch select's reason, because it
+       is the same refusal from the same command. */
+    <Explaining
+      id={`gohere-${one.sha}`}
+      reason={frozenReason(dirtyCount)}
+      className="shrink-0"
+    >
+      <Button type="button" size="paneIcon" variant="ghost" aria-label="Go here" disabled>
+        <GitCommitHorizontal className="size-3.5" />
+      </Button>
+    </Explaining>
+  ) : (
+    <Arm
+      label="Go here"
+      icon={<GitCommitHorizontal className="size-3.5" />}
+      /* The act, not the consequence: the consequence is the armed
+         warning, one press later, where it has to be read. As a
+         four-line tooltip at 160 pixels the longer sentence had
+         no room above the first row and Radix put it under —
+         over the subject, which is the thing it must not cover. */
+      reason={`Go here — check out ${one.short}`}
+      armed={`Check out ${one.short}`}
+      warning="This leaves you looking at one commit rather than at a branch — a detached HEAD. Nothing is lost; the pane will say how to get back."
+      disabled={busy}
+      onFire={() => onMove({ commit: one.sha })}
+    />
+  )
+}
+
+function Subject({ one }: { one: Commit }) {
+  /* Line two: the subject, and the one string on this screen most
+      likely to be long. It wraps. It has always wrapped. See the badge
+      essay.
+
+      Under 320 pixels it wraps to TWO lines and stops. A row whose
+      subject runs to five lines at 220 is not a row any more, and
+      somebody asked whether the subject belonged there at all when the
+      pane is that small. It does — it is the only part of a row that
+      says what the commit DID, and a column of object names and
+      initials is a column nobody can read — so it is clamped rather
+      than dropped, with the whole of it in `title` for a hover and in
+      the DOM for a reader, and the Open press one icon away for the
+      commit in full. `line-clamp` is `overflow: hidden` on a box that
+      is already sized to the pane, so it cannot widen anything; it
+      only takes height. A row at 220 is now at most 24 + 32 pixels
+      plus the gap between, against 24 + 80 for a 100-character
+      subject before. */
+  return (
+    <p
+      title={one.subject}
+      className="min-w-0 text-[0.7rem] leading-4 [overflow-wrap:anywhere] @max-xs/pane:line-clamp-2"
+    >
+      {one.subject}
+    </p>
+  )
+}
+
+function RestoreFile({
+  one,
+  file,
+  setFile,
+  busy,
+  onRestore,
+}: Pick<CommitsProps, 'busy' | 'onRestore'> & {
+  one: Commit
+  file: string
+  setFile: (file: string) => void
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded border p-1.5">
+      <Input
+        value={file}
+        onChange={(event) => setFile(event.target.value)}
+        placeholder="path in this repository, e.g. notes/notes.json"
+        aria-label="File to restore"
+      />
+      <Arm
+        label="Restore it"
+        armed={`Overwrite ${file.trim() || 'that file'}`}
+        warning={
+          `${file.trim() || 'That file'} becomes what it was at ${one.short}. It lands as an uncommitted `
+          + 'change, so nothing is decided yet — but if it has uncommitted changes right now, those are '
+          + 'destroyed and git has no copy of them.'
+        }
+        disabled={busy || !file.trim()}
+        onFire={() => onRestore(one.sha, file.trim(), true)}
+      />
+    </div>
   )
 }
