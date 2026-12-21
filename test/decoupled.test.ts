@@ -31,7 +31,7 @@ describe('no module names another', () => {
   })
 
   test('the descriptions an agent reads in the code', () => {
-    for (const file of ["doors.ts","git/committer.ts"]) {
+    for (const file of ["doors.ts","agent.ts","git/committer.ts"]) {
       let inBlock = false
       const lines = read(file).split('\n').filter((line) => {
         const was = inBlock

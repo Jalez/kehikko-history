@@ -7,6 +7,34 @@ import { Uncommitted } from '@/view/uncommitted.tsx'
 import type { At, Dirty, Reading, Standing } from '@/store/ask.ts'
 import type { Tab } from '@/view/header.ts'
 
+interface HistoryProps {
+  reading: Reading
+  /** How the committer stands, for the data repository. Null for the project's, which nothing commits to on its own. */
+  standing: Standing | null
+  /** Where `.kehikot` stands as a repository of its own. Always `'repository'` for the project's own history. */
+  at: At
+  /** The sentence for that, composed on the server so this pane and the MCP door say the same thing. */
+  stanceSaid: string | null
+  /** `<project>/.kehikot`, so every sentence about it can name it. */
+  kehikot: string | null
+  busy: boolean
+  onStart: () => void
+  onCommitPaths: (entries: Dirty[], message: string) => void
+  onDiscard: (entries: Dirty[]) => void
+  onMove: (target: { branch?: string; commit?: string; create?: boolean }) => void
+  /** The two network presses. Whether either is offered is decided in `Head` from `reading.remote`; see `git/remote.ts`. */
+  onPush: () => void
+  onPull: () => void
+  onRestore: (commit: string, path: string, overwrite: boolean) => void
+  onShow: (commit: string) => void
+  /** The text of a commit somebody opened, keyed by object name. */
+  shown: { sha: string; text: string } | null
+  /** Which half is in front. The page's header switches it (`header.ts`); there is no strip of tabs here. */
+  tab: Tab
+  /** The host draws the footer, which carries the commit and Push / Pull (`footer.ts`): the branch row drops them. */
+  footed?: boolean
+}
+
 /**
  * One repository, drawn: the branch row, then two tabs that are two halves of
  * it.
@@ -55,82 +83,17 @@ export function History({
   shown,
   tab,
   footed = false,
-}: {
-  reading: Reading
-  /** How the committer stands, for the data repository. Null for the project's, which nothing commits to on its own. */
-  standing: Standing | null
-  /** Where `.kehikot` stands as a repository of its own. Always `'repository'` for the project's own history. */
-  at: At
-  /** The sentence for that, composed on the server so this pane and the MCP door say the same thing. */
-  stanceSaid: string | null
-  /** `<project>/.kehikot`, so every sentence about it can name it. */
-  kehikot: string | null
-  busy: boolean
-  onStart: () => void
-  onCommitPaths: (entries: Dirty[], message: string) => void
-  onDiscard: (entries: Dirty[]) => void
-  onMove: (target: { branch?: string; commit?: string; create?: boolean }) => void
-  /** The two network presses. Whether either is offered is decided in `Head` from `reading.remote`; see `git/remote.ts`. */
-  onPush: () => void
-  onPull: () => void
-  onRestore: (commit: string, path: string, overwrite: boolean) => void
-  onShow: (commit: string) => void
-  /** The text of a commit somebody opened, keyed by object name. */
-  shown: { sha: string; text: string } | null
-  /** Which half is in front. The page's header switches it (`header.ts`); there is no strip of tabs here. */
-  tab: Tab
-  /** The host draws the footer, which carries the commit and Push / Pull (`footer.ts`): the branch row drops them. */
-  footed?: boolean
-}) {
-
-  const data = reading.which === 'kehikot'
-
-  /*
-   * There is no repository here, and the reasons draw differently.
-   *
-   * For the project's own: the sentence from the server, and nothing to press —
-   * a project's repository is the project's decision. For `.kehikot`: the
-   * sentence (`saying()` in `git/enclosing.ts`), naming the folder in full, and
-   * a Start button only in the `waiting` case, where a history of its own is the
-   * only history there will be. `elsewhere` does not reach here any more — when
-   * the project's repository keeps the folder there is one repository and
-   * `app.tsx` shows that one — but the sentence is still drawn if it ever does,
-   * with nothing to press under it.
-   */
+}: HistoryProps) {
   if (!reading.present) {
-    if (!data) {
-      return (
-        <section className="flex min-w-0 flex-col gap-2">
-          <p className="text-[0.7rem] leading-4 text-muted-foreground">{reading.absent}</p>
-        </section>
-      )
-    }
     return (
-      <section className="flex min-w-0 flex-col gap-2">
-        <p
-          className={
-            at === 'refused'
-              ? 'min-w-0 rounded border border-failed/40 bg-failed/5 px-2 py-1.5 text-[0.65rem] leading-4 text-failed [overflow-wrap:anywhere]'
-              : 'min-w-0 text-[0.7rem] leading-4 text-muted-foreground [overflow-wrap:anywhere]'
-          }
-          data-at={at}
-        >
-          {stanceSaid ?? reading.absent}
-        </p>
-
-        {at === 'waiting' ? (
-          <>
-            <Button type="button" size="pane" disabled={busy} onClick={onStart} className="self-start">
-              Start a history here
-            </Button>
-            <p className="min-w-0 text-[0.6rem] leading-4 text-muted-foreground [overflow-wrap:anywhere]">
-              That makes a git repository inside {kehikot ?? 'that folder'} and nothing outside it, and this module
-              then commits to it about half a minute after anything in it changes. It does not touch your project’s own
-              repository, and it does not edit your .gitignore.
-            </p>
-          </>
-        ) : null}
-      </section>
+      <AbsentHistory
+        reading={reading}
+        at={at}
+        stanceSaid={stanceSaid}
+        kehikot={kehikot}
+        busy={busy}
+        onStart={onStart}
+      />
     )
   }
 
@@ -177,6 +140,62 @@ export function History({
         <p className="rounded border border-failed/40 bg-failed/5 px-2 py-1.5 text-[0.65rem] leading-4 text-failed">
           git said: {reading.trouble}
         </p>
+      ) : null}
+    </section>
+  )
+}
+
+/*
+ * There is no repository here, and the reasons draw differently.
+ *
+ * For the project's own: the sentence from the server, and nothing to press —
+ * a project's repository is the project's decision. For `.kehikot`: the
+ * sentence (`saying()` in `git/enclosing.ts`), naming the folder in full, and
+ * a Start button only in the `waiting` case, where a history of its own is the
+ * only history there will be. `elsewhere` does not reach here any more — when
+ * the project's repository keeps the folder there is one repository and
+ * `app.tsx` shows that one — but the sentence is still drawn if it ever does,
+ * with nothing to press under it.
+ */
+function AbsentHistory({
+  reading,
+  at,
+  stanceSaid,
+  kehikot,
+  busy,
+  onStart,
+}: Pick<HistoryProps, 'reading' | 'at' | 'stanceSaid' | 'kehikot' | 'busy' | 'onStart'>) {
+  if (reading.which !== 'kehikot') {
+    return (
+      <section className="flex min-w-0 flex-col gap-2">
+        <p className="text-[0.7rem] leading-4 text-muted-foreground">{reading.absent}</p>
+      </section>
+    )
+  }
+  return (
+    <section className="flex min-w-0 flex-col gap-2">
+      <p
+        className={
+          at === 'refused'
+            ? 'min-w-0 rounded border border-failed/40 bg-failed/5 px-2 py-1.5 text-[0.65rem] leading-4 text-failed [overflow-wrap:anywhere]'
+            : 'min-w-0 text-[0.7rem] leading-4 text-muted-foreground [overflow-wrap:anywhere]'
+        }
+        data-at={at}
+      >
+        {stanceSaid ?? reading.absent}
+      </p>
+
+      {at === 'waiting' ? (
+        <>
+          <Button type="button" size="pane" disabled={busy} onClick={onStart} className="self-start">
+            Start a history here
+          </Button>
+          <p className="min-w-0 text-[0.6rem] leading-4 text-muted-foreground [overflow-wrap:anywhere]">
+            That makes a git repository inside {kehikot ?? 'that folder'} and nothing outside it, and this module
+            then commits to it about half a minute after anything in it changes. It does not touch your project’s own
+            repository, and it does not edit your .gitignore.
+          </p>
+        </>
       ) : null}
     </section>
   )
