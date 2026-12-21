@@ -1,3 +1,4 @@
+import { journeys } from '../behaviour/steps.ts'
 import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,6 +9,8 @@ import { toolEffect } from 'kehikot-module-protocol'
 import { TICKET, answer } from '../doors.ts'
 import type { GitResult, GitRunner } from '../git/run.ts'
 import { locate, parseStatus } from '../git/repo.ts'
+
+const { journey, runJourneys } = journeys('doors.test.ts.feature')
 
 /**
  * Every door, with git injected and no `git` binary run.
@@ -269,7 +272,7 @@ describe('nothing a request supplies reaches git unchecked', () => {
 })
 
 describe('a checkout is refused over uncommitted work, and names it', () => {
-  test('the refusal lists the files and offers the two ways forward', async () => {
+  journey('I try switching branches with local changes', 'the refusal names affected files', async function* () {
     const project = scratch()
     mkdirSync(join(project, '.kehikot', '.git'), { recursive: true })
     const { run, calls } = fakeGit({
@@ -277,6 +280,7 @@ describe('a checkout is refused over uncommitted work, and names it', () => {
     })
     const reply = await post('/api/switch', { project, which: 'kehikot', branch: 'main' }, run)
     const body = reply?.body as { ok: boolean; error: string; wouldLose: string[] }
+    yield
     expect(body.ok).toBe(false)
     expect(body.error).toContain('Commit it, or stash it')
     expect(body.error).toContain('out from under it mid-write')
@@ -286,7 +290,7 @@ describe('a checkout is refused over uncommitted work, and names it', () => {
     rmSync(project, { recursive: true, force: true })
   })
 
-  test('a clean tree checks out, and the answer says where you have landed', async () => {
+  journey('I switch with a clean tree', 'the requested checkout succeeds', async function* () {
     const project = scratch()
     mkdirSync(join(project, '.kehikot', '.git'), { recursive: true })
     const { run, calls } = fakeGit({
@@ -295,6 +299,7 @@ describe('a checkout is refused over uncommitted work, and names it', () => {
     })
     const reply = await post('/api/switch', { project, which: 'kehikot', commit: 'a1b2c3d' }, run)
     const body = reply?.body as { ok: boolean; said: string }
+    yield
     expect(body.ok).toBe(true)
     expect(body.said).toContain('detached HEAD')
     expect(body.said).toContain('Press main to go back')
@@ -321,7 +326,7 @@ describe('a restore names what it would overwrite before it does it', () => {
     rmSync(project, { recursive: true, force: true })
   })
 
-  test('said again, it goes ahead — and never with a --force anywhere', async () => {
+  journey('I explicitly confirm restoring a modified file', 'the restore proceeds', async function* () {
     const project = scratch()
     mkdirSync(join(project, '.kehikot', '.git'), { recursive: true })
     const { run, calls } = fakeGit()
@@ -330,6 +335,7 @@ describe('a restore names what it would overwrite before it does it', () => {
       { project, which: 'kehikot', commit: 'a1b2c3d', path: 'notes/notes.json', overwrite: true },
       run,
     )
+    yield
     expect((reply?.body as { ok: boolean }).ok).toBe(true)
     const restore = calls.find((args) => args[0] === 'restore')
     expect(restore).toEqual(['restore', '--source=a1b2c3d', '--worktree', '--', 'notes/notes.json'])
@@ -347,11 +353,12 @@ describe('a restore names what it would overwrite before it does it', () => {
  * acts on nothing either.
  */
 describe('nothing initialises without somebody asking', () => {
-  test('reading both histories runs no init and makes no directory', async () => {
+  journey('I read both histories', 'neither repository is initialized by reading', async function* () {
     const project = scratch()
     rmSync(join(project, '.kehikot'), { recursive: true, force: true })
     const { run, calls } = fakeGit()
     await answer('GET', '/api/histories', new URLSearchParams({ project }), null, null, run)
+    yield
     expect(calls.some((args) => args[0] === 'init')).toBe(false)
     expect(existsSync(join(project, '.kehikot'))).toBe(false)
     rmSync(project, { recursive: true, force: true })
@@ -460,7 +467,7 @@ describe('committing some of what is uncommitted, by name', () => {
     rmSync(project, { recursive: true, force: true })
   })
 
-  test('only the untracked paths are added; the commit is --only, after a --, with literal pathspecs', async () => {
+  journey('I commit selected changes', 'only untracked paths need adding', async function* () {
     const project = withRepo()
     const { run, calls } = fakeGit({
       /* The page ticked a modified file, a new folder and a rename; git says which is untracked. */
@@ -475,6 +482,7 @@ describe('committing some of what is uncommitted, by name', () => {
       run,
     )
     const body = reply?.body as { ok: boolean; said: string; sha: string }
+    yield
     expect(body.ok).toBe(true)
     expect(body.said).toBe('Committed: three things')
     expect(body.sha).toBe('f'.repeat(40))
@@ -544,12 +552,13 @@ describe('committing some of what is uncommitted, by name', () => {
 })
 
 describe('discarding some of what is uncommitted, by name', () => {
-  test('it is a scoped stash — never a restore, never a clean, never a -f', async () => {
+  journey('I discard selected files', 'a scoped stash keeps them recoverable', async function* () {
     const project = scratch()
     mkdirSync(join(project, '.kehikot', '.git'), { recursive: true })
     const { run, calls } = fakeGit({ stash: { ok: true, out: 'Saved working directory and index state\n' } })
     const reply = await post('/api/discard', { project, which: 'kehikot', paths: ['notes/notes.json', 'questions/'] }, run)
     const body = reply?.body as { ok: boolean; said: string }
+    yield
     expect(body.ok).toBe(true)
     expect(body.said).toContain('Discarded the changes to 2 files')
     expect(body.said).toContain('git stash pop')
@@ -630,3 +639,5 @@ describe('what git status says is folded into a word, and a rename keeps both na
     rmSync(project, { recursive: true, force: true })
   })
 })
+
+runJourneys()
