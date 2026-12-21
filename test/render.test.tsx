@@ -1,3 +1,4 @@
+import { journeys } from '../behaviour/steps.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { useState } from 'react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -9,6 +10,8 @@ import { Arm } from '../src/view/arm.tsx'
 import { History } from '../src/view/history.tsx'
 import { headerOf } from '../src/view/header.ts'
 import type { Dirty, Reading } from '../git/repo.ts'
+
+const { journey, runJourneys } = journeys('render.test.tsx.feature')
 
 /**
  * The components, rendered for real.
@@ -285,12 +288,13 @@ describe('push and pull sit on the branch row, and say what they will do', () =>
     expect(push.querySelector('.tabular-nums')?.className).not.toContain('hidden')
   })
 
-  test('pressing them calls the two handlers, once each', () => {
+  journey('I press Push and Pull', 'each invokes its own operation once', function* () {
     let pushed = 0
     let pulled = 0
     paint({ remote: tracking({ ahead: 1, behind: 1 }) }, { onPush: () => (pushed += 1), onPull: () => (pulled += 1) })
     fireEvent.click(screen.getByRole('button', { name: 'Push' }))
     fireEvent.click(screen.getByRole('button', { name: 'Pull' }))
+    yield
     expect(pushed).toBe(1)
     expect(pulled).toBe(1)
   })
@@ -313,9 +317,10 @@ describe('push and pull sit on the branch row, and say what they will do', () =>
     expect(document.getElementById('push-off')?.textContent).toContain('git remote add origin')
   })
 
-  test('no upstream: push becomes publish, pull is grey and says push sets one', () => {
+  journey('I open a branch without upstream', 'I can publish it before pulling', function* () {
     paint({ remote: tracking({ upstream: null, pushTo: null, publishTo: 'origin' }) })
     const push = screen.getByRole('button', { name: 'Push' })
+    yield
     expect(push.hasAttribute('disabled')).toBe(false)
     expect(push.textContent).toBe('publish')
     const pull = screen.getByRole('button', { name: 'Pull' })
@@ -384,8 +389,9 @@ describe('the two halves of one repository are the header\u2019s switch, not a s
     expect(document.body.textContent).not.toContain('Nothing is uncommitted')
   })
 
-  test('the repository chooser is there when there are two, and is a switch', () => {
+  journey('I open two repositories', 'I can switch between them', function* () {
     const two = headerOf({ tab: 'commits', uncommitted: 0, repository: 'kehikot' })
+    yield
     expect(two.map((one) => one.id)).toEqual(['tab', 'repo'])
     expect(two[1]).toMatchObject({ kind: 'switch', value: 'kehikot' })
     expect(headerOf({ tab: 'commits', uncommitted: 0, repository: null }).map((one) => one.id)).toEqual(['tab'])
@@ -400,7 +406,7 @@ describe('the two halves of one repository are the header\u2019s switch, not a s
 })
 
 describe('the Uncommitted tab names each change in a word, not a porcelain code', () => {
-  test('modified, new, deleted, renamed and untracked are words; the codes are not on screen', () => {
+  journey('I inspect uncommitted changes', 'each file shows its change in words', function* () {
     paint({
       dirty: [
         dirty(' M', 'notes/notes.json'),
@@ -415,6 +421,7 @@ describe('the Uncommitted tab names each change in a word, not a porcelain code'
        what is asked about here, and the letters are asserted on their own
        further down. */
     const words = [...document.querySelectorAll('[data-kind] [data-word]')].map((node) => node.textContent)
+    yield
     expect(words).toEqual(['modified', 'new', 'deleted', 'renamed', 'untracked'])
     expect(document.body.textContent).not.toContain('??')
     expect(document.body.textContent).not.toContain(' M ')
@@ -438,7 +445,7 @@ describe('the Uncommitted tab names each change in a word, not a porcelain code'
 })
 
 describe('committing goes through a dialog that names the files and takes a message', () => {
-  test('the ticked files are named, and the commit is disabled until there is a message', () => {
+  journey('I select files to commit', 'the form names them and requires a message', function* () {
     const made: { entries: Dirty[]; message: string }[] = []
     paint(
       { dirty: [dirty(' M', 'a.json'), dirty('??', 'b.json'), dirty(' D', 'c.json')] },
@@ -450,6 +457,7 @@ describe('committing goes through a dialog that names the files and takes a mess
     fireEvent.click(screen.getByRole('button', { name: 'Commit' }))
 
     const dialog = screen.getByRole('dialog')
+    yield
     expect(within(dialog).getByRole('heading', { name: 'Commit 2 files' })).toBeTruthy()
     const named = dialog.querySelector('[data-named]')
     expect(named?.textContent).toContain('a.json')
@@ -469,7 +477,7 @@ describe('committing goes through a dialog that names the files and takes a mess
     expect(screen.queryByRole('dialog')).toBe(null)
   })
 
-  test('one file at a time: the row button commits that row alone, whatever is ticked', () => {
+  journey('I commit from a single row', 'only that file is included', function* () {
     const made: Dirty[][] = []
     paint(
       { dirty: [dirty(' M', 'a.json'), dirty('??', 'b.json')] },
@@ -479,6 +487,7 @@ describe('committing goes through a dialog that names the files and takes a mess
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select every file' }))
     fireEvent.click(screen.getByRole('button', { name: 'Commit b.json' }))
     const dialog = screen.getByRole('dialog')
+    yield
     expect(within(dialog).getByRole('heading', { name: 'Commit b.json' })).toBeTruthy()
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Commit message' }), { target: { value: 'just b' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Commit this file' }))
@@ -487,7 +496,7 @@ describe('committing goes through a dialog that names the files and takes a mess
 })
 
 describe('discarding takes a dialog AND two presses, and never a single click', () => {
-  test('the dialog names the files, says where they go, and the first press inside it does not fire', () => {
+  journey('I prepare to discard files', 'the dialog names what will be discarded', function* () {
     const discarded: Dirty[][] = []
     paint(
       { dirty: [dirty(' M', 'a.json'), dirty('??', 'b.json')] },
@@ -498,6 +507,7 @@ describe('discarding takes a dialog AND two presses, and never a single click', 
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
 
     const dialog = screen.getByRole('dialog')
+    yield
     expect(within(dialog).getByText('Discard changes to 2 files?')).toBeTruthy()
     expect(dialog.querySelector('[data-named]')?.textContent).toContain('a.json')
     expect(dialog.querySelector('[data-named]')?.textContent).toContain('b.json')
@@ -594,12 +604,13 @@ describe('the Commits tab keeps what already worked', () => {
     expect(line?.textContent).toContain(' · ')
   })
 
-  test('restoring a file is still there, behind an arm', () => {
+  journey('I restore a historical file', 'the action needs confirmation', function* () {
     const restored: [string, string, boolean][] = []
     paint({}, { onRestore: (commit, path, overwrite) => restored.push([commit, path, overwrite]) })
     fireEvent.click(screen.getByRole('button', { name: 'Restore a file' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'File to restore' }), { target: { value: 'notes/notes.json' } })
     fireEvent.click(screen.getByRole('button', { name: 'Restore it' }))
+    yield
     expect(restored).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: 'Overwrite notes/notes.json' }))
     expect(restored).toEqual([['b'.repeat(40), 'notes/notes.json', true]])
@@ -618,13 +629,14 @@ describe('the Commits tab keeps what already worked', () => {
 describe('what is drawn when there is no repository in .kehikot', () => {
   const absent = { present: false, absent: '/p/.kehikot is not a repository of its own.' } as const
 
-  test('waiting: the sentence names the folder, and Start is offered', () => {
+  journey('I open an untracked data folder', 'I can choose to start history', function* () {
     paint(absent, {
       at: 'waiting',
       stanceSaid: '/p/.kehikot — the folder your modules keep this project’s material in — is not inside any git repository.',
     })
     /* The path, in the sentence. The sentence this replaced said "this project's
        data folder" and was read as being about a folder called `data/`. */
+    yield
     expect(document.body.textContent).toContain('/p/.kehikot')
     expect(screen.getByRole('button', { name: 'Start a history here' })).toBeTruthy()
   })
@@ -1101,7 +1113,7 @@ describe('the not-ready moments, each as the one shared cover', () => {
     expect(KEPT.read(KEPT.write({ repo: 'kehikot', tab: 'commits' }))).toEqual({ repo: 'kehikot', tab: 'commits' })
   })
 
-  test('the tab is restored from what this kehikko kept, a press keeps it, and another kehikko brings its own', async () => {
+  journey('I reopen the page', 'the saved tab returns', async function* () {
     const both = {
       nowhere: false, trouble: null, standing: null, at: 'elsewhere', said: null, path: '/p/.kehikot',
       project: { which: 'project', present: true, root: '/p', head: { branch: 'main', detached: false, sha: 'a'.repeat(40) }, branches: [{ name: 'main', current: true }], commits: [], dirty: [], remote: null, trouble: null, absent: null },
@@ -1122,6 +1134,7 @@ describe('the not-ready moments, each as the one shared cover', () => {
       render(<App />)
       await greet({ project: 'p', projectPath: '/p', kehikko: { id: 1, name: 'K1' }, kept: '{"repo":"project","tab":"uncommitted"}' })
       await settle(60)
+      yield
       expect(shownTab()).toBe('uncommitted')
 
       await act(async () => {
@@ -1196,3 +1209,5 @@ describe('the page is told, never asks on a clock', () => {
     }
   })
 })
+
+runJourneys()

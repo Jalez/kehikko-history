@@ -1,3 +1,4 @@
+import { journeys } from '../behaviour/steps.ts'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { useState } from 'react'
 import { cleanup, render } from '@testing-library/react'
@@ -5,6 +6,8 @@ import { FIND_MARK_ATTRIBUTE, pageFind } from 'kehikot-module-protocol/client'
 
 import { History } from '../src/view/history.tsx'
 import type { Reading } from '../git/repo.ts'
+
+const { journey, runJourneys } = journeys('find.test.tsx.feature')
 
 /**
  * Find (protocol 2.69.0). The commits are plain DOM, so the host's find bar is answered by the
@@ -48,9 +51,10 @@ const marks = (root: Element) => [...root.querySelectorAll(`mark[${FIND_MARK_ATT
 const words = { caseSensitive: false, wholeWord: true }
 
 describe('find in the history', () => {
-  test('marks and counts the matches in the commits, and moves between them', () => {
+  journey('I search commits', 'matches are marked and navigable', function* () {
     const root = history()
     const search = pageFind(() => {}, { root, visible: () => true, highlights: false })
+    yield
     expect(search.run('method', words, 'first')).toEqual({ total: 3, current: 1 })
     expect(marks(root)).toHaveLength(3)
     expect(search.run('method', words, 'next')).toEqual({ total: 3, current: 2 })
@@ -70,3 +74,5 @@ describe('find in the history', () => {
     expect(root.innerHTML).toBe(before)
   })
 })
+
+runJourneys()

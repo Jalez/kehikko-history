@@ -1,9 +1,12 @@
+import { journeys } from '../behaviour/steps.ts'
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { claim, debounce, MOST_MS, QUIET_MS } from '../git/committer.ts'
+
+const { journey, runJourneys } = journeys('committer.test.ts.feature')
 
 /**
  * The debounce and the lock, without a filesystem watcher and without git.
@@ -16,7 +19,7 @@ import { claim, debounce, MOST_MS, QUIET_MS } from '../git/committer.ts'
  */
 
 describe('a burst becomes one commit', () => {
-  test('five writes in two seconds are one commit, a quiet period after the last', () => {
+  journey('I make several edits in quick succession', 'one automatic commit follows the quiet period', function* () {
     const clock = debounce(3000, 30_000)
     let commits = 0
     let now = 1000
@@ -27,6 +30,7 @@ describe('a burst becomes one commit', () => {
       now += 400
       if (clock.due(now)) commits += 1
     }
+    yield
     expect(commits).toBe(0)
     expect(clock.waiting()).toBe(true)
 
@@ -154,3 +158,5 @@ describe('one committer, and only one', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 })
+
+runJourneys()
